@@ -98,6 +98,13 @@
   input,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--txt);
     font-family:var(--mono);font-size:14.5px;padding:11px 12px;outline:none;transition:border-color .15s}
   input:focus,textarea:focus{border-color:var(--accent)}
+  .opt-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:2px 0 4px;
+    font-size:13.5px;color:var(--txt);line-height:1.4}
+  .opt-note{font-family:var(--mono);font-size:10.5px;color:var(--muted-2)}
+  .switch{width:46px;height:27px;border-radius:14px;background:var(--line);position:relative;flex:0 0 auto;cursor:pointer;transition:background .15s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+  .switch.on{background:color-mix(in srgb,var(--accent) 55%,var(--line))}
+  .switch.on::after{transform:translateX(19px);background:var(--accent)}
   select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--txt);
     font-family:var(--mono);font-size:14.5px;padding:11px 12px;outline:none;-webkit-appearance:none;appearance:none;
     background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
@@ -185,7 +192,11 @@
 <div class="scrim" id="cfgScrim">
   <div class="sheet">
     <h3>Nastavení</h3>
-    <p class="hint">Přidání na plochu a záloha.</p>
+    <p class="hint">Zobrazení webů, přidání na plochu a záloha.</p>
+    <div class="opt-row" id="freshRow">
+      <span><b>Vždy načíst web čerstvě</b><br><span class="opt-note">obejde uloženou verzi a načte stránku znovu</span></span>
+      <span class="switch" id="freshSw"></span>
+    </div>
     <div class="help-block">
       <b>Ikona na plochu</b>
       <ol>
@@ -219,11 +230,15 @@
 (function(){
   "use strict";
   var KEY="quicklaunch.v1";
+  var SKEY="quicklaunch.settings";
   var links=[];
   var editIndex=-1;
   var editing=false;
   var filter="";
   var curIcon=null;
+  var settings={};
+  function loadSettings(){ try{ settings=JSON.parse(localStorage.getItem(SKEY))||{}; }catch(e){ settings={}; } }
+  function saveSettings(){ try{ localStorage.setItem(SKEY,JSON.stringify(settings)); }catch(e){} }
 
   var $=function(id){return document.getElementById(id)};
   var gridEl=$("grid"), subEl=$("subline"), toastEl=$("toast");
@@ -233,9 +248,16 @@
 
   function normUrl(u){ u=(u||"").trim(); if(!u) return ""; if(!/^https?:\/\//i.test(u)) u="https://"+u; return u; }
 
+  /* add a one-time param so the browser reloads the page fresh instead of reusing a cached view */
+  function freshen(url){
+    if(!settings.fresh) return url;
+    var sep = url.indexOf("?")>=0 ? "&" : "?";
+    return url + sep + "_ql=" + Date.now();
+  }
+
   /* open a link, optionally forcing a specific Android browser via an intent URL */
   function openUrl(l){
-    var url=normUrl(l.url), pkg=l.browser||"";
+    var url=freshen(normUrl(l.url)), pkg=l.browser||"";
     if(pkg){
       try{
         var u=new URL(url);
@@ -481,7 +503,11 @@
 
   /* ---- config ---- */
   var cfgScrim=$("cfgScrim");
+  function updateFreshSw(){ $("freshSw").classList.toggle("on", !!settings.fresh); }
+  $("freshSw").addEventListener("click",function(){ settings.fresh=!settings.fresh; saveSettings(); updateFreshSw();
+    toast(settings.fresh?"Weby se načtou čerstvě":"Vypnuto"); });
   $("cfgBtn").addEventListener("click",function(){
+    updateFreshSw();
     $("cfgJson").value=JSON.stringify(links.map(function(l){return{name:l.name,url:l.url,icon:l.icon||null,browser:l.browser||""};}),null,2);
     cfgScrim.classList.add("open");
   });
@@ -519,6 +545,8 @@
 
   [editScrim,cfgScrim].forEach(function(s){ s.addEventListener("click",function(e){ if(e.target===s) s.classList.remove("open"); }); });
 
+  loadSettings();
+  if(settings.fresh===undefined){ settings.fresh=true; saveSettings(); } // default: reload fresh
   load(); render();
 })();
 
