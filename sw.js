@@ -1,5 +1,5 @@
 /* Quick Launch service worker — network-first (auto-updates online, works offline) */
-var CACHE = "quicklaunch-v10";
+var CACHE = "quicklaunch-v11";
 var ASSETS = [
   "./",
   "./index.html",

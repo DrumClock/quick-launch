@@ -124,6 +124,11 @@
   .row .fbtn{flex:1}
   .danger{border-color:color-mix(in srgb,var(--down) 40%,var(--line));color:var(--down)}
   .danger:hover{border-color:var(--down);background:color-mix(in srgb,var(--down) 12%,var(--panel))}
+  .durab{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 13px;margin:10px 0 16px}
+  .durab-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted);padding:3px 0}
+  .durab-val{font-family:var(--mono);font-size:11.5px;color:var(--muted-2)}
+  .durab-val.ok{color:var(--accent)}
+  .durab-val.warn{color:#E5A23D}
   .help-block{font-size:13px;color:var(--muted);line-height:1.6}
   .help-block b{color:var(--txt);font-weight:600}
   .help-block code{font-family:var(--mono);color:var(--accent);font-size:12px}
@@ -196,6 +201,11 @@
     <div class="opt-row" id="freshRow">
       <span><b>Vždy načíst web čerstvě</b><br><span class="opt-note">obejde uloženou verzi a načte stránku znovu</span></span>
       <span class="switch" id="freshSw"></span>
+    </div>
+    <div class="durab" id="durabBox">
+      <div class="durab-row"><span>Ochrana úložiště</span><span class="durab-val" id="durPersist">zjišťuji…</span></div>
+      <div class="durab-row"><span>Automatická záloha</span><span class="durab-val" id="durBackup">—</span></div>
+      <button class="fbtn" id="durBtn" style="display:none;margin-top:10px">Zapnout ochranu</button>
     </div>
     <div class="help-block">
       <b>Ikona na plochu</b>
@@ -286,13 +296,68 @@
     l=l||{};
     return {name:l.name||"", url:l.url||l.addr||"", tag:l.tag||"", icon:l.icon||null, browser:l.browser||""};
   }
+
+  /* ---------- durability: persistent storage + IndexedDB auto-backup ---------- */
+  var IDB_NAME="quicklaunch-backup", IDB_STORE="kv", lastBackup=0, persistState=null;
+  function requestPersist(){
+    if(!(navigator.storage && navigator.storage.persist)) return Promise.resolve(false);
+    return navigator.storage.persisted().then(function(has){
+      if(has){ persistState=true; return true; }
+      return navigator.storage.persist().then(function(g){ persistState=!!g; return persistState; });
+    }).catch(function(){ persistState=false; return false; });
+  }
+  function idbOpen(){ return new Promise(function(res,rej){
+    try{ var r=indexedDB.open(IDB_NAME,1);
+      r.onupgradeneeded=function(){ r.result.createObjectStore(IDB_STORE); };
+      r.onsuccess=function(){res(r.result);}; r.onerror=function(){rej(r.error);};
+    }catch(e){ rej(e); } }); }
+  function idbSet(k,v){ return idbOpen().then(function(db){ return new Promise(function(res,rej){
+    var tx=db.transaction(IDB_STORE,"readwrite"); tx.objectStore(IDB_STORE).put(v,k);
+    tx.oncomplete=function(){res();}; tx.onerror=function(){rej(tx.error);}; }); }); }
+  function idbGet(k){ return idbOpen().then(function(db){ return new Promise(function(res,rej){
+    var tx=db.transaction(IDB_STORE,"readonly"); var g=tx.objectStore(IDB_STORE).get(k);
+    g.onsuccess=function(){res(g.result);}; g.onerror=function(){rej(g.error);}; }); }); }
+  function mirrorBackup(clean){
+    lastBackup=Date.now();
+    try{ localStorage.setItem(KEY+".meta", JSON.stringify({at:lastBackup})); }catch(e){}
+    idbSet("snapshot",{data:clean,at:lastBackup}).then(updateDurabilityUI).catch(function(){});
+  }
+  function tryRestore(){
+    if(links.length) return;
+    idbGet("snapshot").then(function(s){
+      if(s && s.data && s.data.length && !links.length){
+        links = s.data.map(normalize);
+        try{ localStorage.setItem(KEY,JSON.stringify(s.data)); }catch(e){}
+        render();
+        toast("Obnoveno ze zálohy ("+links.length+")");
+      }
+    }).catch(function(){});
+  }
+  function fmtTime(ts){
+    if(!ts) return "zatím žádná";
+    var d=new Date(ts), p=function(n){return(n<10?"0":"")+n;}, now=new Date();
+    var sameDay=d.toDateString()===now.toDateString();
+    return (sameDay?"dnes ":p(d.getDate())+"."+p(d.getMonth()+1)+". ")+p(d.getHours())+":"+p(d.getMinutes());
+  }
+  function updateDurabilityUI(){
+    var p=$("durPersist"), b=$("durBackup"), btn=$("durBtn");
+    if(!p) return;
+    if(persistState===true){ p.textContent="aktivní ✓"; p.className="durab-val ok"; if(btn) btn.style.display="none"; }
+    else if(persistState===false){ p.textContent="neaktivní"; p.className="durab-val warn"; if(btn) btn.style.display="block"; }
+    else { p.textContent="zjišťuji…"; p.className="durab-val"; }
+    if(b){ b.textContent=fmtTime(lastBackup); b.className="durab-val"+(lastBackup?" ok":""); }
+  }
+
   function load(){
     var arr=[]; try{ var raw=localStorage.getItem(KEY); if(raw) arr=JSON.parse(raw)||[]; }catch(e){ arr=[]; }
     links=(Array.isArray(arr)?arr:[]).map(normalize);
+    try{ var m=JSON.parse(localStorage.getItem(KEY+".meta")); if(m&&m.at) lastBackup=m.at; }catch(e){}
   }
   function save(){
-    try{ localStorage.setItem(KEY,JSON.stringify(links.map(function(l){return {name:l.name,url:l.url,tag:l.tag,icon:l.icon||null,browser:l.browser||""};}))); }
+    var clean=links.map(function(l){return {name:l.name,url:l.url,tag:l.tag,icon:l.icon||null,browser:l.browser||""};});
+    try{ localStorage.setItem(KEY,JSON.stringify(clean)); }
     catch(e){ toast("Uložení se nepovedlo (jen náhled?)"); }
+    mirrorBackup(clean); // automatic backup to the second store
   }
 
   function plural(n){ if(n===1) return "odkaz"; if(n>=2&&n<=4) return "odkazy"; return "odkazů"; }
@@ -506,8 +571,9 @@
   function updateFreshSw(){ $("freshSw").classList.toggle("on", !!settings.fresh); }
   $("freshSw").addEventListener("click",function(){ settings.fresh=!settings.fresh; saveSettings(); updateFreshSw();
     toast(settings.fresh?"Weby se načtou čerstvě":"Vypnuto"); });
+  $("durBtn").addEventListener("click",function(){ requestPersist().then(updateDurabilityUI); });
   $("cfgBtn").addEventListener("click",function(){
-    updateFreshSw();
+    updateFreshSw(); updateDurabilityUI();
     $("cfgJson").value=JSON.stringify(links.map(function(l){return{name:l.name,url:l.url,icon:l.icon||null,browser:l.browser||""};}),null,2);
     cfgScrim.classList.add("open");
   });
@@ -548,6 +614,8 @@
   loadSettings();
   if(settings.fresh===undefined){ settings.fresh=true; saveSettings(); } // default: reload fresh
   load(); render();
+  requestPersist().then(updateDurabilityUI);   // ask Chrome not to auto-clear our data
+  tryRestore();                                 // auto-recover from the backup store if primary is empty
 })();
 
 /* service worker: auto-updates online, works offline */
