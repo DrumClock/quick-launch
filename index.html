@@ -90,7 +90,8 @@
     opacity:0;pointer-events:none;transition:opacity .18s;backdrop-filter:blur(2px)}
   .scrim.open{opacity:1;pointer-events:auto}
   .sheet{width:100%;max-width:560px;background:var(--panel);border:1px solid var(--line);border-bottom:0;
-    border-radius:18px 18px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(14px);transition:transform .18s}
+    border-radius:18px 18px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));transform:translateY(14px);transition:transform .18s;
+    max-height:94dvh;overflow-y:auto}
   .scrim.open .sheet{transform:none}
   .sheet h3{margin:0 0 3px;font-size:17px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
   .sheet .hint{margin:0 0 16px;font-family:var(--mono);font-size:11.5px;color:var(--muted);line-height:1.5}
@@ -133,6 +134,14 @@
   .help-block b{color:var(--txt);font-weight:600}
   .help-block code{font-family:var(--mono);color:var(--accent);font-size:12px}
   .help-block ol{margin:8px 0 0;padding-left:20px}.help-block li{margin-bottom:6px}
+  .cloud-box{margin-top:14px;background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));
+    border-radius:13px;padding:13px 14px;position:relative}
+  .cloud-box[hidden]{display:none}
+  .cloud-box b{display:block;font-size:14px;padding-right:28px}
+  .cloud-box p{margin:5px 0 11px;font-size:12.5px;color:var(--muted);line-height:1.5}
+  .cloud-box .fbtn{width:100%}
+  .cloud-x{position:absolute;top:4px;right:4px;width:36px;height:36px;border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer}
+  .help-block a{color:var(--accent)}
   .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(10px);z-index:60;background:var(--panel-2);
     border:1px solid var(--line);color:var(--txt);font-family:var(--mono);font-size:12.5px;padding:9px 14px;border-radius:10px;
     opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;white-space:nowrap}
@@ -152,6 +161,12 @@
     </div>
     <input class="search" id="search" placeholder="hledat…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
   </header>
+  <div class="cloud-box" id="cloudBox" hidden>
+    <button class="cloud-x" id="cloudBoxHide" aria-label="Skrýt">×</button>
+    <b id="cloudBoxTitle"></b>
+    <p id="cloudBoxText"></p>
+    <button class="fbtn primary" id="cloudBoxBtn"></button>
+  </div>
   <div id="grid" class="grid"></div>
 </div>
 
@@ -207,6 +222,15 @@
       <div class="durab-row"><span>Automatická záloha</span><span class="durab-val" id="durBackup">—</span></div>
       <button class="fbtn" id="durBtn" style="display:none;margin-top:10px">Zapnout ochranu</button>
     </div>
+    <div class="durab" id="cloudCfg" style="display:none">
+      <div class="durab-row"><span>☁ Google Disk</span><span class="durab-val" id="cloudStatus">—</span></div>
+      <div class="durab-row" id="cloudMailRow"><span>Účet</span><span class="durab-val" id="cloudMail"></span></div>
+      <div class="row" style="margin-top:10px">
+        <button class="fbtn primary" id="cloudMainBtn">Přihlásit přes Google</button>
+        <button class="fbtn" id="cloudOutBtn">Odhlásit</button>
+      </div>
+      <div class="field-note"><a href="./soukromi.html" style="color:inherit">Ochrana soukromí</a></div>
+    </div>
     <div class="help-block">
       <b>Ikona na plochu</b>
       <ol>
@@ -217,7 +241,7 @@
     </div>
     <div class="help-block" style="margin-top:16px">
       <b>Záloha a přenos na jiný telefon</b><br>
-      Stáhne jeden soubor se všemi odkazy i vlastními ikonami. Na druhém telefonu appku otevři → Nastavení → <b>Obnovit ze souboru</b>.
+      S přihlášením přes Google se odkazy na novém telefonu vrátí samy. Bez přihlášení si stáhni soubor se všemi odkazy i vlastními ikonami. Na druhém telefonu appku otevři → Nastavení → <b>Obnovit ze souboru</b>.
     </div>
     <div class="row" style="margin-top:12px">
       <button class="fbtn primary" id="backupBtn">Stáhnout zálohu</button>
@@ -236,6 +260,8 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="./cloud-config.js"></script>
+<script src="./cloud.js"></script>
 <script>
 (function(){
   "use strict";
@@ -328,7 +354,7 @@
       if(s && s.data && s.data.length && !links.length){
         links = s.data.map(normalize);
         try{ localStorage.setItem(KEY,JSON.stringify(s.data)); }catch(e){}
-        render();
+        render(); renderCloud();
         toast("Obnoveno ze zálohy ("+links.length+")");
       }
     }).catch(function(){});
@@ -353,12 +379,13 @@
     links=(Array.isArray(arr)?arr:[]).map(normalize);
     try{ var m=JSON.parse(localStorage.getItem(KEY+".meta")); if(m&&m.at) lastBackup=m.at; }catch(e){}
   }
-  function save(){
+  function persist(){
     var clean=links.map(function(l){return {name:l.name,url:l.url,tag:l.tag,icon:l.icon||null,browser:l.browser||""};});
     try{ localStorage.setItem(KEY,JSON.stringify(clean)); }
     catch(e){ toast("Uložení se nepovedlo (jen náhled?)"); }
     mirrorBackup(clean); // automatic backup to the second store
   }
+  function save(){ persist(); cloudChanged(); }
 
   function plural(n){ if(n===1) return "odkaz"; if(n>=2&&n<=4) return "odkazy"; return "odkazů"; }
 
@@ -468,6 +495,7 @@
       Array.prototype.forEach.call(gridEl.querySelectorAll(".tile"),function(el){ order.push(parseInt(el.dataset.i,10)); });
       var nl=order.map(function(i){return links[i];}).filter(Boolean);
       if(nl.length===links.length){ links=nl; save(); }
+      cloudSoon();
       justDragged=true; setTimeout(function(){ justDragged=false; },60);
       render();
     }
@@ -531,7 +559,7 @@
     editScrim.classList.add("open");
     setTimeout(function(){ if(isNew) $("fUrl").focus(); },180);
   }
-  function closeEdit(){ editScrim.classList.remove("open"); }
+  function closeEdit(){ editScrim.classList.remove("open"); cloudSoon(); }
   $("addBtn").addEventListener("click",function(){openEdit(-1)});
 
   var _rebuildT=null;
@@ -569,7 +597,7 @@
   /* ---- config ---- */
   var cfgScrim=$("cfgScrim");
   function updateFreshSw(){ $("freshSw").classList.toggle("on", !!settings.fresh); }
-  $("freshSw").addEventListener("click",function(){ settings.fresh=!settings.fresh; saveSettings(); updateFreshSw();
+  $("freshSw").addEventListener("click",function(){ settings.fresh=!settings.fresh; saveSettings(); updateFreshSw(); cloudChanged();
     toast(settings.fresh?"Weby se načtou čerstvě":"Vypnuto"); });
   $("durBtn").addEventListener("click",function(){ requestPersist().then(updateDurabilityUI); });
   $("cfgBtn").addEventListener("click",function(){
@@ -609,13 +637,143 @@
     catch(e){ toast("Neplatný JSON"); }
   });
 
-  [editScrim,cfgScrim].forEach(function(s){ s.addEventListener("click",function(e){ if(e.target===s) s.classList.remove("open"); }); });
+  [editScrim,cfgScrim].forEach(function(s){ s.addEventListener("click",function(e){ if(e.target===s){ s.classList.remove("open"); cloudSoon(); } }); });
+
+  /* ---------- Google Drive backup (cloud.js) ----------
+     CKEY = {rev, dirty, at}: rev = version of the Drive file this browser last matched
+     (missing = never synced), dirty = local changes not uploaded yet, at = last success. */
+  var CKEY="quicklaunch.cloud", HIDEKEY="quicklaunch.cloudHidden";
+  var cloud=window.QLCloud||null, cst={configured:false,signedIn:false};
+  var cloudBusy=false, cloudAgain=false, cloudErr="", cloudT=null, authDeclined=false, boxDismissed=false;
+  function cloudInfo(){ try{ return JSON.parse(localStorage.getItem(CKEY))||{}; }catch(e){ return {}; } }
+  function setCloudInfo(o){ try{ localStorage.setItem(CKEY,JSON.stringify(o)); }catch(e){} }
+  function cloudJson(){
+    return JSON.stringify({app:"quick-launch",version:1,exportedAt:new Date().toISOString(),links:links,settings:settings});
+  }
+  function cloudSoon(){ clearTimeout(cloudT); cloudT=setTimeout(cloudSync,1200); }
+
+  /* every local change ends up here, always from a tap */
+  function cloudChanged(){
+    if(!cst.signedIn) { renderCloud(); return; }
+    var c=cloudInfo(); c.dirty=Date.now()+"-"+Math.random(); setCloudInfo(c);
+    // Google access lasts about an hour; renew it only when there is something to save,
+    // never when a tile is tapped, so launching a site is not interrupted
+    if(cst.needsAuth && !authDeclined && navigator.onLine) cloudSignIn(true);
+    renderCloud(); cloudSoon();
+  }
+  function cloudSignIn(auto){
+    if(!cloud) return;
+    cloud.signIn().then(function(){ authDeclined=false; }).catch(function(e){
+      if(auto===true){ if(e.code!=="gis-not-ready") authDeclined=true; }
+      else if(e.code==="no-drive") toast("Zaškrtni i přístup k datům aplikace");
+      else if(e.code==="gis-not-ready") toast(navigator.onLine?"Chvilku počkej a zkus to znovu":"Bez internetu se nejde přihlásit");
+      else if(!/popup_closed|access_denied|pending/.test(e.code)) toast("Přihlášení se nepovedlo");
+      renderCloud();
+    });
+  }
+  function takeRemote(r, merge){
+    var remote=r.links.map(normalize);
+    if(merge){
+      var have={}; links.forEach(function(l){ have[normUrl(l.url)]=1; });
+      links=links.concat(remote.filter(function(l){ return !have[normUrl(l.url)]; }));
+    } else links=remote;
+    persist(); render();
+  }
+  async function cloudSync(){
+    if(!cst.signedIn || cst.needsAuth || !navigator.onLine) return;
+    if(cloudBusy){ cloudAgain=true; return; }
+    if(editScrim.classList.contains("open") || drag) return;   // closeEdit/dragEnd call us again
+    cloudBusy=true;
+    try{
+      // signing out in the middle must not bring the sync record back
+      var still=function(x){ if(!cst.signedIn){ var e=new Error("signed-out"); e.code="need-auth"; throw e; } return x; };
+      var f=still(await cloud.find()), c=cloudInfo(), first=!c.rev;
+      if(f && f.modifiedTime!==c.rev){                         // new here, or another device saved
+        var r=still(await cloud.read(f.id));
+        if(!r || r.app!=="quick-launch" || !Array.isArray(r.links)) throw new Error("bad-file");
+        if(editScrim.classList.contains("open") || drag) return;
+        c=cloudInfo();
+        var merge=first || !!c.dirty, had=links.length;
+        if(first || !c.dirty){ settings=Object.assign({},settings,r.settings||{}); saveSettings(); updateFreshSw(); }
+        takeRemote(r,merge);
+        c.rev=f.modifiedTime; c.at=Date.now();
+        if(merge && links.length && !(first && !had)) c.dirty=c.dirty||"merged";
+        setCloudInfo(c);
+        if(first && links.length>had) toast("Obnoveno z Google Disku ("+links.length+")");
+      }
+      // an empty list is uploaded only when the user emptied it, never on a fresh install
+      if(c.dirty || (!f && links.length)){
+        var mark=c.dirty, json=cloudJson();
+        var w=still(await cloud.write(f&&f.id, json));
+        c=cloudInfo(); c.rev=w.modifiedTime; c.at=Date.now();
+        if(c.dirty===mark) delete c.dirty; else cloudAgain=true;
+        setCloudInfo(c);
+        if(links.length) cloud.writeMonthly(json).catch(function(){});
+      } else if(f){ c.at=Date.now(); setCloudInfo(c); }
+      cloudErr="";
+    }catch(e){ cloudErr=(e&&e.code==="need-auth")?"":"Disk nedostupný"; }
+    finally{
+      cloudBusy=false; renderCloud();
+      if(cloudAgain){ cloudAgain=false; cloudSoon(); }
+    }
+  }
+  function renderCloud(){
+    var c=cloudInfo(), on=cst.signedIn, box=$("cloudBox"), waiting=on && cst.needsAuth && !!c.dirty;
+    var hidden=false; try{ hidden=localStorage.getItem(HIDEKEY)==="1"; }catch(e){}
+    $("cloudCfg").style.display=cst.configured?"block":"none";
+    box.hidden=!cst.configured || boxDismissed || !(waiting || (!on && (!links.length || !hidden)));
+    if(waiting){
+      $("cloudBoxTitle").textContent="☁ Změny čekají na zálohu";
+      $("cloudBoxText").textContent="Přístup ke Google Disku vypršel, stačí ho jedním ťuknutím obnovit.";
+      $("cloudBoxBtn").textContent="Zálohovat teď";
+    } else {
+      $("cloudBoxTitle").textContent=links.length?"☁ Zapni zálohu na Google Disk":"☁ Máš odkazy zálohované?";
+      $("cloudBoxText").textContent=links.length
+        ? "Přihlas se Googlem a každá změna se sama uloží na tvůj Disk. Odkazy pak přežijí reset Chrome i výměnu telefonu."
+        : "Přihlas se Googlem a odkazy se vrátí samy z tvého Google Disku.";
+      $("cloudBoxBtn").textContent="Přihlásit přes Google";
+    }
+    var s=$("cloudStatus"), txt="vypnuto", cls="";
+    if(on){
+      if(!navigator.onLine){ txt="bez internetu"; cls=" warn"; }
+      else if(cloudErr){ txt=cloudErr; cls=" warn"; }
+      else if(c.dirty){ txt=cst.needsAuth?"čeká na přihlášení":"ukládám…"; cls=" warn"; }
+      else if(c.at){ txt=fmtTime(c.at); cls=" ok"; }
+      else txt=cst.needsAuth?"čeká na přihlášení":"ukládám…";
+    }
+    s.textContent=txt; s.className="durab-val"+cls;
+    $("cloudMail").textContent=cst.email||""; $("cloudMailRow").style.display=on?"flex":"none";
+    $("cloudMainBtn").textContent=on?"Zálohovat teď":"Přihlásit přes Google";
+    $("cloudOutBtn").style.display=on?"block":"none";
+  }
+  function cloudTap(){
+    if(cst.signedIn && !cst.needsAuth) cloudSync(); else cloudSignIn();
+  }
+  $("cloudBoxBtn").addEventListener("click",cloudTap);
+  $("cloudMainBtn").addEventListener("click",cloudTap);
+  $("cloudOutBtn").addEventListener("click",function(){
+    cloud.signOut(); try{ localStorage.removeItem(CKEY); }catch(e){}
+    renderCloud(); toast("Odhlášeno, odkazy zůstaly v telefonu");
+  });
+  $("cloudBoxHide").addEventListener("click",function(){
+    boxDismissed=true;
+    if(!cst.signedIn && links.length){ try{ localStorage.setItem(HIDEKEY,"1"); }catch(e){} }
+    renderCloud();
+  });
+  document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible") cloudSoon(); else cloudSync(); });
+  window.addEventListener("online",function(){ cloudErr=""; renderCloud(); cloudSoon(); });
+  window.addEventListener("offline",renderCloud);
 
   loadSettings();
   if(settings.fresh===undefined){ settings.fresh=true; saveSettings(); } // default: reload fresh
   load(); render();
   requestPersist().then(updateDurabilityUI);   // ask Chrome not to auto-clear our data
   tryRestore();                                 // auto-recover from the backup store if primary is empty
+  if(cloud) cloud.onChange(function(s){
+    cst=s;
+    if(s.accountChanged){ try{ localStorage.removeItem(CKEY); }catch(e){} }  // different account = first sync again
+    renderCloud(); cloudSync();
+  });
 })();
 
 /* service worker: auto-updates online, works offline */

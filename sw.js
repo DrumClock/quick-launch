@@ -1,8 +1,11 @@
 /* Quick Launch service worker — network-first (auto-updates online, works offline) */
-var CACHE = "quicklaunch-v11";
+var CACHE = "quicklaunch-v12";
 var ASSETS = [
   "./",
   "./index.html",
+  "./cloud-config.js",
+  "./cloud.js",
+  "./soukromi.html",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -19,8 +22,9 @@ self.addEventListener("install", function(e){
 
 self.addEventListener("activate", function(e){
   e.waitUntil(
+    // cache je společná pro všechny appky na doméně – mažeme jen svoje staré verze
     caches.keys().then(function(keys){
-      return Promise.all(keys.map(function(k){ if(k !== CACHE) return caches.delete(k); }));
+      return Promise.all(keys.map(function(k){ if(k !== CACHE && k.indexOf("quicklaunch-") === 0) return caches.delete(k); }));
     }).then(function(){ return self.clients.claim(); })
   );
 });
@@ -35,9 +39,12 @@ self.addEventListener("fetch", function(e){
       caches.open(CACHE).then(function(c){ c.put(e.request, copy).catch(function(){}); });
       return res;
     }).catch(function(){
-      return caches.match(e.request).then(function(hit){
-        if(hit) return hit;
-        if(e.request.mode === "navigate") return caches.match("./index.html");
+      return caches.open(CACHE).then(function(c){
+        return c.match(e.request).then(function(hit){
+          if(hit) return hit;
+          if(e.request.mode === "navigate") return c.match("./index.html");
+          return Response.error();
+        });
       });
     })
   );
